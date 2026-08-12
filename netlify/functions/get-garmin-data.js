@@ -1,11 +1,11 @@
-// Called by field-log.html on every page load. Just reads the latest
-// synced data out of Netlify Blobs (written by sync-garmin.js) and
-// returns it as JSON. This function itself never talks to Garmin.
-
 const { getStore } = require("@netlify/blobs");
 
 exports.handler = async function () {
-  const store = getStore("field-log");
+  const store = getStore({
+    name: "field-log",
+    siteID: process.env.NETLIFY_SITE_ID,
+    token: process.env.NETLIFY_BLOBS_TOKEN,
+  });
   const data = await store.get("garmin-data", { type: "json" });
 
   if (!data) {
@@ -14,7 +14,7 @@ exports.handler = async function () {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         error:
-          "No data synced yet. The sync-garmin function runs every 15 minutes — trigger it manually once from the Netlify Functions tab, or wait for the first scheduled run.",
+          "No data synced yet. Trigger sync-garmin manually once, or wait for the first scheduled run.",
       }),
     };
   }
