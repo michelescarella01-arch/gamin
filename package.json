@@ -1,0 +1,10 @@
+{
+  "name": "field-log-garmin",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "@gooin/garmin-connect": "^1.8.7",
+    "@netlify/blobs": "^8.1.0"
+  }
+}
