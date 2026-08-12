@@ -2,8 +2,7 @@
   publish = "."
   functions = "netlify/functions"
 
-[functions]
-  node_bundler = "none"
+[functions] external_node_modules = ["@gooin/garmin-connect"]
 
 [functions."sync-garmin"]
   schedule = "*/15 * * * *"
