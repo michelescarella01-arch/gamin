@@ -2,5 +2,8 @@
   publish = "."
   functions = "netlify/functions"
 
+[functions]
+  node_bundler = "none"
+
 [functions."sync-garmin"]
   schedule = "*/15 * * * *"
