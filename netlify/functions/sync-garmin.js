@@ -190,7 +190,11 @@ exports.handler = async function () {
     lastSynced: new Date().toISOString(),
   };
 
-  const store = getStore("field-log");
+  const store = getStore({
+    name: "field-log",
+    siteID: process.env.NETLIFY_SITE_ID,
+    token: process.env.NETLIFY_BLOBS_TOKEN,
+  });
   await store.setJSON("garmin-data", payload);
 
   console.log(
