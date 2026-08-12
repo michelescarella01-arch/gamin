@@ -6,17 +6,13 @@
 // Required environment variables (set in Netlify site settings, NOT in code):
 //   GARMIN_EMAIL
 //   GARMIN_PASSWORD
-//
-// NOTE: This uses the unofficial "@gooin/garmin-connect" npm package, since
-// Garmin has no public API for personal accounts. Garmin can change their
-// internal API at any time, which may break this — if syncs start failing,
-// check the Netlify function logs first.
 
 const { GarminConnect } = require("@gooin/garmin-connect");
 const { getStore } = require("@netlify/blobs");
 
-const DAYS_OF_ACTIVITIES = 400; // how far back to keep pulling activities from
-const DAYS_OF_DAILY_STATS = 230; // matches roughly what the dashboard already shows
+const DAYS_OF_ACTIVITIES = 400;
+const DAYS_OF_DAILY_STATS = 60;
+const BATCH_SIZE = 10;
 
 function toDateStr(d) {
   return d.toISOString().slice(0, 10);
@@ -31,6 +27,16 @@ async function safeCall(fn, fallback = null) {
   }
 }
 
+async function runBatched(items, worker, batchSize) {
+  const results = [];
+  for (let i = 0; i < items.length; i += batchSize) {
+    const batch = items.slice(i, i + batchSize);
+    const batchResults = await Promise.all(batch.map(worker));
+    results.push(...batchResults);
+  }
+  return results;
+}
+
 exports.handler = async function () {
   const email = process.env.GARMIN_EMAIL;
   const password = process.env.GARMIN_PASSWORD;
@@ -43,8 +49,6 @@ exports.handler = async function () {
   const GCClient = new GarminConnect({ username: email, password: password });
   await GCClient.login(email, password);
 
-  // ---- Activities ----
-  // Pull a large batch of recent activities (paginated call).
   const rawActivities = (await safeCall(() => GCClient.getActivities(0, 500), [])) || [];
 
   const activities = rawActivities.map((a) => ({
@@ -64,21 +68,32 @@ exports.handler = async function () {
     vo2max: a.vO2MaxValue,
   }));
 
-  // ---- Daily stats / sleep / resting HR, day by day ----
+  const today = new Date();
+  const dayList = [];
+  for (let i = 0; i < DAYS_OF_DAILY_STATS; i++) {
+    const d = new Date(today);
+    d.setDate(d.getDate() - i);
+    dayList.push(d);
+  }
+
+  const perDayResults = await runBatched(
+    dayList,
+    async (d) => {
+      const [steps, hr, sleep] = await Promise.all([
+        safeCall(() => GCClient.getSteps(d)),
+        safeCall(() => GCClient.getHeartRate(d)),
+        safeCall(() => GCClient.getSleep(d)),
+      ]);
+      return { dateStr: toDateStr(d), steps, hr, sleep };
+    },
+    BATCH_SIZE
+  );
+
   const dailyStats = [];
   const sleepArr = [];
   const heartRateArr = [];
 
-  const today = new Date();
-  for (let i = 0; i < DAYS_OF_DAILY_STATS; i++) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - i);
-    const dateStr = toDateStr(d);
-
-    const steps = await safeCall(() => GCClient.getSteps(d));
-    const hr = await safeCall(() => GCClient.getHeartRate(d));
-    const sleep = await safeCall(() => GCClient.getSleep(d));
-
+  for (const { dateStr, steps, hr, sleep } of perDayResults) {
     if (steps) {
       dailyStats.push({
         date: dateStr,
@@ -118,7 +133,6 @@ exports.handler = async function () {
     }
   }
 
-  // ---- Today's intraday heart rate (for the HR chart) ----
   const hrDetail = await safeCall(() => GCClient.getHeartRate(today));
   const hrIntraday = {
     date: toDateStr(today),
@@ -131,7 +145,6 @@ exports.handler = async function () {
       [],
   };
 
-  // ---- Last night's detailed sleep (stages) ----
   const sleepDetailRaw = await safeCall(() => GCClient.getSleepData(today));
   const sleepDetail = sleepDetailRaw
     ? {
@@ -150,7 +163,6 @@ exports.handler = async function () {
       }
     : { date: toDateStr(today), startLocal: null, endLocal: null, stages: [], hr: [] };
 
-  // ---- Summary block (rough aggregate over what we pulled) ----
   const totalDistKm =
     activities.reduce((sum, a) => sum + (a.distance_m || 0), 0) / 1000;
   const totalHours =
@@ -181,7 +193,7 @@ exports.handler = async function () {
 
   const payload = {
     summary,
-    activities: activities.reverse(), // oldest first, matches original file's ordering
+    activities: activities.reverse(),
     dailyStats: dailyStats.reverse(),
     sleep: sleepArr.reverse(),
     heartRate: heartRateArr.reverse(),
